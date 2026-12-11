@@ -1,0 +1,440 @@
+# Prometheus + Grafana (kube-prometheus-stack), for metrics from the cluster and from vLLM.
+# - Prometheus keeps 7 days of metrics on a 10 GiB disk and scrapes vLLM's /metrics.
+# - Grafana shows the bundled Kubernetes dashboards, a "Qwen chat: vLLM" dashboard,
+#   and Loki (loki.yaml) as a second data source for logs. Its admin login comes from
+#   the grafana-admin secret, created once with kubectl (never stored in Git).
+# - AKS runs the control plane itself, so the etcd/scheduler/controller-manager/kube-proxy
+#   scrapes and Alertmanager are turned off.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: kube-prometheus-stack
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://prometheus-community.github.io/helm-charts
+    chart: kube-prometheus-stack
+    targetRevision: 96.2.0
+    helm:
+      releaseName: kube-prometheus-stack
+      valuesObject:
+        alertmanager:
+          enabled: false
+        kubeControllerManager:
+          enabled: false
+        kubeScheduler:
+          enabled: false
+        kubeEtcd:
+          enabled: false
+        kubeProxy:
+          enabled: false
+        defaultRules:
+          rules:
+            etcd: false
+            kubeControllerManager: false
+            kubeSchedulerAlerting: false
+            kubeSchedulerRecording: false
+            kubeProxy: false
+        prometheus-node-exporter:
+          tolerations:
+            - operator: Exists
+        prometheus:
+          prometheusSpec:
+            retention: 7d
+            serviceMonitorSelectorNilUsesHelmValues: false
+            podMonitorSelectorNilUsesHelmValues: false
+            resources:
+              requests: { cpu: 100m, memory: 512Mi }
+              limits: { memory: 2Gi }
+            storageSpec:
+              volumeClaimTemplate:
+                spec:
+                  storageClassName: managed-csi
+                  accessModes: [ReadWriteOnce]
+                  resources:
+                    requests:
+                      storage: 10Gi
+          additionalServiceMonitors:
+            - name: qwen-chat-vllm
+              namespaceSelector:
+                matchNames: [qwen-chat]
+              selector:
+                matchLabels:
+                  app.kubernetes.io/component: vllm
+              endpoints:
+                - port: http
+                  path: /metrics
+                  interval: 15s
+        grafana:
+          testFramework:
+            enabled: false
+          admin:
+            existingSecret: grafana-admin
+            userKey: admin-user
+            passwordKey: admin-password
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 512Mi }
+          additionalDataSources:
+            - name: Loki
+              uid: loki
+              type: loki
+              access: proxy
+              url: http://loki.monitoring.svc:3100
+          dashboardProviders:
+            dashboardproviders.yaml:
+              apiVersion: 1
+              providers:
+                - name: qwen-chat
+                  folder: Qwen chat
+                  type: file
+                  disableDeletion: false
+                  editable: true
+                  options:
+                    path: /var/lib/grafana/dashboards/qwen-chat
+          dashboards:
+            qwen-chat:
+              vllm:
+                json: |
+                  {
+                    "uid": "qwen-vllm",
+                    "title": "Qwen chat: vLLM",
+                    "tags": [
+                      "vllm",
+                      "qwen-chat"
+                    ],
+                    "timezone": "browser",
+                    "schemaVersion": 39,
+                    "refresh": "30s",
+                    "time": {
+                      "from": "now-1h",
+                      "to": "now"
+                    },
+                    "panels": [
+                      {
+                        "id": 1,
+                        "type": "timeseries",
+                        "title": "Requests running / waiting",
+                        "datasource": {
+                          "type": "prometheus",
+                          "uid": "prometheus"
+                        },
+                        "gridPos": {
+                          "x": 0,
+                          "y": 0,
+                          "w": 12,
+                          "h": 8
+                        },
+                        "fieldConfig": {
+                          "defaults": {
+                            "unit": "short"
+                          },
+                          "overrides": []
+                        },
+                        "options": {
+                          "legend": {
+                            "displayMode": "list",
+                            "placement": "bottom"
+                          }
+                        },
+                        "targets": [
+                          {
+                            "refId": "A",
+                            "expr": "sum(vllm:num_requests_running)",
+                            "legendFormat": "running"
+                          },
+                          {
+                            "refId": "B",
+                            "expr": "sum(vllm:num_requests_waiting)",
+                            "legendFormat": "waiting"
+                          }
+                        ]
+                      },
+                      {
+                        "id": 2,
+                        "type": "timeseries",
+                        "title": "KV cache usage",
+                        "datasource": {
+                          "type": "prometheus",
+                          "uid": "prometheus"
+                        },
+                        "gridPos": {
+                          "x": 12,
+                          "y": 0,
+                          "w": 12,
+                          "h": 8
+                        },
+                        "fieldConfig": {
+                          "defaults": {
+                            "unit": "percentunit"
+                          },
+                          "overrides": []
+                        },
+                        "options": {
+                          "legend": {
+                            "displayMode": "list",
+                            "placement": "bottom"
+                          }
+                        },
+                        "targets": [
+                          {
+                            "refId": "A",
+                            "expr": "max(vllm:kv_cache_usage_perc)",
+                            "legendFormat": "KV cache"
+                          }
+                        ]
+                      },
+                      {
+                        "id": 3,
+                        "type": "timeseries",
+                        "title": "Tokens per second",
+                        "datasource": {
+                          "type": "prometheus",
+                          "uid": "prometheus"
+                        },
+                        "gridPos": {
+                          "x": 0,
+                          "y": 8,
+                          "w": 12,
+                          "h": 8
+                        },
+                        "fieldConfig": {
+                          "defaults": {
+                            "unit": "short"
+                          },
+                          "overrides": []
+                        },
+                        "options": {
+                          "legend": {
+                            "displayMode": "list",
+                            "placement": "bottom"
+                          }
+                        },
+                        "targets": [
+                          {
+                            "refId": "A",
+                            "expr": "sum(rate(vllm:prompt_tokens_total[1m]))",
+                            "legendFormat": "prompt"
+                          },
+                          {
+                            "refId": "B",
+                            "expr": "sum(rate(vllm:generation_tokens_total[1m]))",
+                            "legendFormat": "generated"
+                          }
+                        ]
+                      },
+                      {
+                        "id": 4,
+                        "type": "timeseries",
+                        "title": "Requests per second (finished)",
+                        "datasource": {
+                          "type": "prometheus",
+                          "uid": "prometheus"
+                        },
+                        "gridPos": {
+                          "x": 12,
+                          "y": 8,
+                          "w": 12,
+                          "h": 8
+                        },
+                        "fieldConfig": {
+                          "defaults": {
+                            "unit": "reqps"
+                          },
+                          "overrides": []
+                        },
+                        "options": {
+                          "legend": {
+                            "displayMode": "list",
+                            "placement": "bottom"
+                          }
+                        },
+                        "targets": [
+                          {
+                            "refId": "A",
+                            "expr": "sum by (finished_reason) (rate(vllm:request_success_total[5m]))",
+                            "legendFormat": "{{finished_reason}}"
+                          }
+                        ]
+                      },
+                      {
+                        "id": 5,
+                        "type": "timeseries",
+                        "title": "End-to-end latency",
+                        "datasource": {
+                          "type": "prometheus",
+                          "uid": "prometheus"
+                        },
+                        "gridPos": {
+                          "x": 0,
+                          "y": 16,
+                          "w": 12,
+                          "h": 8
+                        },
+                        "fieldConfig": {
+                          "defaults": {
+                            "unit": "s"
+                          },
+                          "overrides": []
+                        },
+                        "options": {
+                          "legend": {
+                            "displayMode": "list",
+                            "placement": "bottom"
+                          }
+                        },
+                        "targets": [
+                          {
+                            "refId": "A",
+                            "expr": "histogram_quantile(0.5, sum by (le) (rate(vllm:e2e_request_latency_seconds_bucket[5m])))",
+                            "legendFormat": "p50"
+                          },
+                          {
+                            "refId": "B",
+                            "expr": "histogram_quantile(0.95, sum by (le) (rate(vllm:e2e_request_latency_seconds_bucket[5m])))",
+                            "legendFormat": "p95"
+                          }
+                        ]
+                      },
+                      {
+                        "id": 6,
+                        "type": "timeseries",
+                        "title": "Time to first token",
+                        "datasource": {
+                          "type": "prometheus",
+                          "uid": "prometheus"
+                        },
+                        "gridPos": {
+                          "x": 12,
+                          "y": 16,
+                          "w": 12,
+                          "h": 8
+                        },
+                        "fieldConfig": {
+                          "defaults": {
+                            "unit": "s"
+                          },
+                          "overrides": []
+                        },
+                        "options": {
+                          "legend": {
+                            "displayMode": "list",
+                            "placement": "bottom"
+                          }
+                        },
+                        "targets": [
+                          {
+                            "refId": "A",
+                            "expr": "histogram_quantile(0.5, sum by (le) (rate(vllm:time_to_first_token_seconds_bucket[5m])))",
+                            "legendFormat": "p50"
+                          },
+                          {
+                            "refId": "B",
+                            "expr": "histogram_quantile(0.95, sum by (le) (rate(vllm:time_to_first_token_seconds_bucket[5m])))",
+                            "legendFormat": "p95"
+                          }
+                        ]
+                      },
+                      {
+                        "id": 7,
+                        "type": "timeseries",
+                        "title": "Pod CPU (qwen-chat)",
+                        "datasource": {
+                          "type": "prometheus",
+                          "uid": "prometheus"
+                        },
+                        "gridPos": {
+                          "x": 0,
+                          "y": 24,
+                          "w": 12,
+                          "h": 8
+                        },
+                        "fieldConfig": {
+                          "defaults": {
+                            "unit": "cores"
+                          },
+                          "overrides": []
+                        },
+                        "options": {
+                          "legend": {
+                            "displayMode": "list",
+                            "placement": "bottom"
+                          }
+                        },
+                        "targets": [
+                          {
+                            "refId": "A",
+                            "expr": "sum by (pod) (rate(container_cpu_usage_seconds_total{namespace=\"qwen-chat\",container!=\"\"}[5m]))",
+                            "legendFormat": "{{pod}}"
+                          }
+                        ]
+                      },
+                      {
+                        "id": 8,
+                        "type": "timeseries",
+                        "title": "Pod memory (qwen-chat)",
+                        "datasource": {
+                          "type": "prometheus",
+                          "uid": "prometheus"
+                        },
+                        "gridPos": {
+                          "x": 12,
+                          "y": 24,
+                          "w": 12,
+                          "h": 8
+                        },
+                        "fieldConfig": {
+                          "defaults": {
+                            "unit": "bytes"
+                          },
+                          "overrides": []
+                        },
+                        "options": {
+                          "legend": {
+                            "displayMode": "list",
+                            "placement": "bottom"
+                          }
+                        },
+                        "targets": [
+                          {
+                            "refId": "A",
+                            "expr": "sum by (pod) (container_memory_working_set_bytes{namespace=\"qwen-chat\",container!=\"\"})",
+                            "legendFormat": "{{pod}}"
+                          }
+                        ]
+                      },
+                      {
+                        "id": 9,
+                        "type": "logs",
+                        "title": "Logs: qwen-chat (all pods)",
+                        "datasource": {
+                          "type": "loki",
+                          "uid": "loki"
+                        },
+                        "gridPos": {
+                          "x": 0,
+                          "y": 32,
+                          "w": 24,
+                          "h": 12
+                        },
+                        "options": {
+                          "showTime": true,
+                          "wrapLogMessage": true,
+                          "sortOrder": "Descending"
+                        },
+                        "targets": [
+                          {
+                            "refId": "A",
+                            "expr": "{namespace=\"qwen-chat\"}"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: [CreateNamespace=true, ServerSideApply=true]
