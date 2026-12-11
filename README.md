@@ -1,41 +1,36 @@
-# Deployments
+# deployments
 
-GitOps repo: what runs in the cluster. Argo CD watches this repo and syncs it. Application code,
-image builds and infrastructure live in each project's own repo.
-
-One folder per project:
+Argo CD manifests, one folder per project. Each project's Helm chart, code and image builds stay
+in the project's own repo; this repo only says *what Argo CD should deploy*.
 
 ```
 <project>/
-├── application.yaml   Argo CD Application (points at <project>/chart in this repo)
-├── chart/             Helm chart with defaults
-└── values-<env>.yaml  per-environment settings, including image tags
+└── application.yaml   Argo CD Application: which repo, branch and chart to sync
 ```
 
-| Project | App repo | Environment |
+| Project | Chart | Namespace |
 |---|---|---|
-| [serving-qwen](serving-qwen/) | [azmeena1311/serving-qwen](https://github.com/azmeena1311/serving-qwen) | AKS (`values-aks.yaml`) |
+| [serving-qwen](serving-qwen/application.yaml) | [`azmeena1311/serving-qwen` → `charts/qwen-chat`](https://github.com/azmeena1311/serving-qwen/tree/main/charts/qwen-chat) | `qwen-chat` |
 
 ## How a change reaches the cluster
 
-- **New images:** the project's Release workflow builds and pushes them to GHCR, then commits
-  the new tag to `<project>/values-<env>.yaml` here. Argo CD rolls it out.
-- **Config change:** edit the chart or the values file, then commit and push. Argo CD applies it
-  within about 3 minutes. Prune and self-heal are on, so manual changes in the cluster are reverted.
+- **New images:** the project's Release workflow pushes them to GHCR and commits the new tag to
+  its chart's `values.yaml`. Argo CD sees the commit and rolls it out.
+- **Chart or settings change:** commit to the project's repo. Argo CD applies it within about 3 minutes.
+- **What or where to deploy** (repo, branch, namespace, sync policy): edit `<project>/application.yaml` here.
 
 ## serving-qwen
 
-Qwen served by vLLM on a T4 GPU node, plus a Streamlit chat frontend. To set it up, run
-`infra/deploy.sh` in [serving-qwen](https://github.com/azmeena1311/serving-qwen). It:
+Set up with `infra/deploy.sh` in [serving-qwen](https://github.com/azmeena1311/serving-qwen). It:
 - creates AKS and Argo CD with Terraform
-- gives Argo CD read access to this repo
-- applies `serving-qwen/application.yaml`
+- gives Argo CD read access to the serving-qwen repo, where the chart lives
+- applies `serving-qwen/application.yaml` from a local clone of this repo
 - limits the chat app's load balancer to your IP
+
+Don't `kubectl apply` the Application by hand: that skips the IP limit, and the chat app would be
+open to anyone.
 
 ## Checks
 
-`.github/workflows/ci.yml` runs on every push and pull request, for every project folder:
-- `helm lint --strict` for each chart with each values file
-- kubeconform on the rendered manifests and on `application.yaml`
-- Trivy misconfiguration scan
-- actionlint
+`.github/workflows/ci.yml` validates every `<project>/*.yaml` with kubeconform (including Argo CD
+CRD schemas) and runs actionlint.

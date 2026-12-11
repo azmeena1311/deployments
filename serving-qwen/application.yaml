@@ -1,5 +1,6 @@
-# Argo CD Application for serving-qwen: deploys ./chart with ./values-aks.yaml and keeps
-# the cluster in sync with this folder.
+# Argo CD Application for serving-qwen: deploys the Helm chart charts/qwen-chat from the
+# azmeena1311/serving-qwen repo and keeps the cluster in sync with it. Image tags are in that
+# chart's values.yaml, updated by serving-qwen's Release workflow.
 #
 # Applied by infra/deploy.sh in the serving-qwen repo, which also adds your IP as
 # frontend.service.loadBalancerSourceRanges on the live Application (kept out of Git).
@@ -14,13 +15,12 @@ metadata:
 spec:
   project: default
   source:
-    repoURL: https://github.com/azmeena1311/serving-qwen-deployments.git
+    repoURL: https://github.com/azmeena1311/serving-qwen.git
     targetRevision: main
-    path: serving-qwen/chart
+    path: charts/qwen-chat
     helm:
       valueFiles:
         - values.yaml
-        - ../values-aks.yaml
   destination:
     server: https://kubernetes.default.svc
     namespace: qwen-chat
