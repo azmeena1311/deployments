@@ -1,0 +1,56 @@
+name: CI
+
+# Validates every project folder: <project>/chart (Helm), <project>/values-*.yaml, <project>/application.yaml.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  manifests:
+    name: Helm lint + manifest validation
+    runs-on: ubuntu-latest
+    env:
+      KUBECONFORM: >-
+        docker run --rm -i ghcr.io/yannh/kubeconform:latest -strict -summary
+        -schema-location default
+        -schema-location https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - name: Lint and render each project's chart with each environment
+        run: |
+          for chart in */chart; do
+            project="${chart%/chart}"
+            for values in "$project"/values-*.yaml; do
+              echo "::group::$project with $values"
+              helm lint --strict "$chart" -f "$values"
+              helm template "$project" "$chart" -f "$values" | $KUBECONFORM
+              echo "::endgroup::"
+            done
+          done
+      - name: Validate Argo CD Applications
+        run: |
+          for app in */application.yaml; do
+            $KUBECONFORM < "$app"
+          done
+
+  security:
+    name: Trivy misconfiguration scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: >-
+          docker run --rm -v "$PWD:/src" -w /src aquasec/trivy:latest config
+          --severity HIGH,CRITICAL --exit-code 1 .
+
+  workflows:
+    name: actionlint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:latest -color

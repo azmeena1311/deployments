@@ -1,0 +1,16 @@
+# serving-qwen on AKS. Overrides ./chart/values.yaml.
+# The image repository/tag lines are updated by the Release workflow in azmeena1311/serving-qwen;
+# Argo CD deploys each change. Edit the rest by hand (commit + push) to change the deployment.
+vllm:
+  image:
+    repository: ghcr.io/azmeena1311/qwen-vllm-gpu
+    tag: d7cd01a
+  env:
+    GPU_UTIL: "0.85"
+    MAX_MODEL_LEN: "8192"
+
+frontend:
+  image:
+    repository: ghcr.io/azmeena1311/qwen-frontend
+    tag: d7cd01a
+  replicas: 1
