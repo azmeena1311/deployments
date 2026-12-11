@@ -13,7 +13,7 @@ deployments/
 
 | Project | Deploys | Namespace | Set up with |
 |---|---|---|---|
-| [serving-qwen](serving-qwen/application.yaml) | [`azmeena1311/serving-qwen`](https://github.com/azmeena1311/serving-qwen) → `charts/qwen-chat` on `main` | `qwen-chat` | `infra/deploy.sh` in serving-qwen |
+| [serving-qwen](serving-qwen/application.yaml) | [`azmeena1311/serving-qwen`](https://github.com/azmeena1311/serving-qwen) → `charts/qwen-chat` on `main`, vLLM on CPU (`values-cpu.yaml`) | `qwen-chat` | `infra/deploy.sh` in serving-qwen |
 
 ## How it works
 
@@ -28,10 +28,18 @@ deployments/
 
 ## serving-qwen
 
-`serving-qwen/application.yaml` deploys the vLLM server (on the T4 GPU node) and the Streamlit frontend
-into `qwen-chat`. Run `infra/deploy.sh` in [serving-qwen](https://github.com/azmeena1311/serving-qwen),
+`serving-qwen/application.yaml` deploys the vLLM server (Qwen2.5-0.5B-Instruct) and the Streamlit
+frontend into `qwen-chat`. Its `valueFiles` decide where vLLM runs, and must match `accelerator` in
+serving-qwen's Terraform (`deploy.sh` checks this):
+
+| vLLM on | `valueFiles` | Terraform |
+|---|---|---|
+| CPU node (current) | `values.yaml`, `values-cpu.yaml` | `accelerator = "cpu"` |
+| T4 GPU node | `values.yaml` | `accelerator = "gpu"` |
+
+To set it up, run `infra/deploy.sh` in [serving-qwen](https://github.com/azmeena1311/serving-qwen),
 with this repo cloned next to it as `../deployments`. It:
-1. creates AKS, the GPU node pool and Argo CD with Terraform
+1. creates AKS, the CPU or GPU inference node pool and Argo CD with Terraform
 2. gives Argo CD read access to `azmeena1311/serving-qwen`, which is private (`GIT_USERNAME` / `GIT_TOKEN`)
 3. applies `serving-qwen/application.yaml`
 4. adds your IP as the only source allowed to reach the chat app's load balancer. The IP is deliberately not stored in Git.

@@ -19,8 +19,11 @@ spec:
     targetRevision: main
     path: charts/qwen-chat
     helm:
+      # values-cpu.yaml runs vLLM on the CPU inference node (Terraform accelerator = "cpu").
+      # For a GPU cluster (accelerator = "gpu"), remove that line so only values.yaml is used.
       valueFiles:
         - values.yaml
+        - values-cpu.yaml
   destination:
     server: https://kubernetes.default.svc
     namespace: qwen-chat
