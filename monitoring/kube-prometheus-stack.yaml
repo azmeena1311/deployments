@@ -69,6 +69,10 @@ spec:
         grafana:
           testFramework:
             enabled: false
+          sidecar:
+            datasources:
+              alertmanager:
+                enabled: false
           admin:
             existingSecret: grafana-admin
             userKey: admin-user
